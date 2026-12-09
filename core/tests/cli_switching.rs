@@ -734,3 +734,129 @@ fn the_pointer_moves_before_the_sign_out_so_a_failed_sign_out_keeps_the_folder_b
     );
     assert_eq!(mac.list(PROFILES).len(), 2, "the folder is kept");
 }
+
+// ----- An expired Profile ----------------------------------------------------------------
+
+/// A Mac with CLI switching on and two Profiles: work, whose Login expired
+/// on its first usage read, then perso, signed in.
+fn work_expired_perso_signed_in() -> (FakeMac, Core) {
+    let mac = FakeMac::new();
+    mac.with_claude_home(&FixtureLogin::perso());
+    mac.claude
+        .reply(StubCall::AuthLogin, sign_in_as(&work()))
+        .reply(StubCall::AuthStatus, auth_status(&work()))
+        .reply(StubCall::GetUsage, rate_limits_unavailable());
+    let mut core = mac.launch();
+    add_profile(&mut core);
+    mac.claude
+        .reply(StubCall::AuthLogin, sign_in_as(&FixtureLogin::perso()))
+        .reply(StubCall::AuthStatus, auth_status(&FixtureLogin::perso()))
+        .reply(StubCall::GetUsage, usage_reply(limits_body()));
+    add_profile(&mut core);
+    turn_on(&mut core);
+    assert_eq!(rows(&core)[0].note.as_deref(), Some("Login expired"));
+    assert_eq!(rows(&core)[1].note, None);
+    (mac, core)
+}
+
+/// The titles of the clickable items, check items included, in a row's
+/// hover submenu.
+fn offered(core: &Core, row: usize) -> Vec<String> {
+    rows(core)[row]
+        .submenu
+        .iter()
+        .filter_map(|item| match item {
+            MenuItem::Action { title, .. } | MenuItem::Check { title, .. } => Some(title.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The id of the expired Profile in row `row`, from its "Sign in again…".
+fn expired_id(core: &Core, row: usize) -> String {
+    let Command::SignInAgain(id) = submenu_command(core, row, "Sign in again…") else {
+        panic!("Sign in again… names the Profile");
+    };
+    id
+}
+
+#[test]
+fn an_expired_profile_offers_no_cli_switch_and_a_signed_in_one_still_does() {
+    let (_mac, core) = work_expired_perso_signed_in();
+
+    assert_eq!(
+        rows(&core)[0].command,
+        None,
+        "clicking the row switches nothing"
+    );
+    let expired = offered(&core, 0);
+    assert!(
+        !expired.contains(&"Use for new CLI runs".into()),
+        "{expired:?}"
+    );
+    assert!(
+        !expired.contains(&"Copy shell override".into()),
+        "{expired:?}"
+    );
+    assert!(expired.contains(&"Sign in again…".into()), "{expired:?}");
+
+    assert!(matches!(
+        rows(&core)[1].command,
+        Some(Command::UseForNewCliRuns(_))
+    ));
+    let signed_in = offered(&core, 1);
+    assert!(
+        signed_in.contains(&"Use for new CLI runs".into()),
+        "{signed_in:?}"
+    );
+    assert!(
+        signed_in.contains(&"Copy shell override".into()),
+        "{signed_in:?}"
+    );
+}
+
+#[test]
+fn an_expired_profile_cant_be_made_the_clis_active_profile() {
+    let (mac, mut core) = work_expired_perso_signed_in();
+    let expired = expired_id(&core, 0);
+
+    let effects = core.command(Command::UseForNewCliRuns(expired.clone()));
+
+    assert_eq!(effects, []);
+    assert!(
+        mac.read_file(POINTER).is_none(),
+        "new CLI runs stay on Default"
+    );
+    assert_eq!(header(&core).as_deref(), Some("CLI: Default"));
+    assert_eq!(
+        core.command(Command::CopyShellOverride(expired)),
+        [],
+        "no shell override for a folder with no working login"
+    );
+}
+
+#[test]
+fn the_clis_active_profile_stays_chosen_when_its_login_expires_and_says_so() {
+    let (mac, core) = work_expired_perso_signed_in();
+    // Chosen while it was signed in; its Login expired since.
+    let work_dir = profile_dir(&mac, &core, 0);
+    mac.write_file(POINTER, &work_dir);
+
+    assert_eq!(rows(&core)[0].badges, [Badge::Cli]);
+    assert_eq!(rows(&core)[0].note.as_deref(), Some("Login expired"));
+    assert_eq!(header(&core).as_deref(), Some("CLI: me · Work Inc"));
+    assert!(core.view().menu_bar.dimmed);
+    assert_eq!(mac.read_file(POINTER).unwrap(), work_dir, "no fallback");
+    assert!(offered(&core, 0).contains(&"Sign in again…".into()));
+}
+
+#[test]
+fn removing_the_clis_active_profile_offers_no_expired_profile_next() {
+    let (_mac, mut core) = work_expired_perso_signed_in();
+    click_row(&mut core, 1);
+
+    let choices = removal_choices(&core, 1);
+
+    let titles: Vec<&str> = choices.iter().map(|(title, _)| title.as_str()).collect();
+    assert_eq!(titles, ["Default (~/.claude)"]);
+}

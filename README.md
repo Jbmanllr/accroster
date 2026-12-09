@@ -55,6 +55,7 @@ On every run the shim silently unsets the variables that would put another accou
 
 - **One terminal on another Profile:** "Copy shell override" in a Profile's submenu copies an `export CLAUDE_CONFIG_DIR=…` line. A non-empty `CLAUDE_CONFIG_DIR` already set wins over the chosen Profile; that is also what keeps a `claude` started inside a Session on that Session's Profile.
 - **Escape hatch:** there is no setting to turn the variable clearing off. To skip the shim entirely, run the real binary directly, for example `~/.local/bin/claude`.
+- A Profile whose Login expired can't be chosen and offers no shell override until you choose "Sign in again…" in its submenu. If the chosen Profile's Login expires, it stays chosen: its row says "Login expired" and the menu bar figure dims until you sign it in again or choose another Profile.
 - If the chosen Profile's folder is missing, the shim prints an error and exits with status 1. It never falls back to `~/.claude`.
 - The IDE extensions, the Claude desktop app and anything not started from your shell don't go through the shim, so they use `~/.claude`.
 

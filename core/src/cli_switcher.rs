@@ -75,13 +75,14 @@ pub(crate) fn set_pointer(paths: &AppPaths, config_dir: &Path) -> io::Result<()>
 }
 
 /// Turns the CLI's Active Profile's "Remove…" into a submenu asking which
-/// Profile new CLI runs use next: each other signed-in Profile, or Default.
+/// Profile new CLI runs use next: each other Profile whose Login works, or
+/// Default.
 fn ask_next_cli_on_removal(listed: &mut [Listed<'_>], active: usize) {
     let id = listed[active].id.to_owned();
     let mut choices: Vec<MenuItem> = listed
         .iter()
         .enumerate()
-        .filter(|(index, profile)| *index != active && profile.signed_in)
+        .filter(|(index, profile)| *index != active && profile.login_works)
         .map(|(_, profile)| MenuItem::Action {
             title: profile.row.title.clone(),
             command: Command::AskRemoveProfileWithNextCli {
@@ -165,8 +166,10 @@ pub(crate) fn present(
         let is_active = pointer == Some(profile.config_dir);
         let row = &mut profile.row;
         let mut items = Vec::new();
-        // A signed-out Profile offers nothing to run `claude` with.
-        if on && !paused && profile.signed_in {
+        // A signed-out or expired Profile offers nothing to run `claude`
+        // with. The CLI's Active Profile keeps its badge when its Login
+        // expires; "Sign in again…" is its way back.
+        if on && !paused && profile.login_works {
             let command = Command::UseForNewCliRuns(profile.id.to_owned());
             row.command = Some(command.clone());
             items.push(MenuItem::Check {
@@ -175,7 +178,7 @@ pub(crate) fn present(
                 command,
             });
         }
-        if profile.signed_in {
+        if profile.login_works {
             items.push(MenuItem::Action {
                 title: "Copy shell override".into(),
                 command: Command::CopyShellOverride(profile.id.to_owned()),

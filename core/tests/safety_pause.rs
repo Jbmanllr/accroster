@@ -408,19 +408,6 @@ fn a_version_change_is_also_noticed_on_a_tick() {
     );
 }
 
-/// A usage reply for a Login that expired.
-fn rate_limits_unavailable() -> Reply {
-    Reply::json(&json!({
-        "type": "control_response",
-        "response": { "subtype": "success", "request_id": "accroster-usage", "response": {
-            "subscription_type": null,
-            "rate_limits_available": false,
-            "rate_limits": null,
-            "behaviors": null,
-        }},
-    }))
-}
-
 #[test]
 fn an_expired_profile_is_left_out_of_the_cross_check_and_a_signed_in_one_still_counts() {
     let mac = FakeMac::new();
