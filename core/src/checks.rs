@@ -135,26 +135,29 @@ fn profiles(count: usize) -> String {
 }
 
 /// Files and folders a Sidebar folder holds besides `local_*.json` and
-/// `deleted_*`.
-const SIDEBAR_FOLDER_FILES: [&str; 5] = [
+/// `deleted_*` (`local-mcp-last-starts.enc` since Claude 18.35363.2). Sidebar
+/// sync reads and writes only `local_*.json`.
+const SIDEBAR_FOLDER_FILES: [&str; 6] = [
     "archived-sessions.idx",
     "scheduled-tasks.json",
     "account-plugins-sent.json",
+    "local-mcp-last-starts.enc",
     "waiting-input",
     "backlog",
 ];
 
-/// Every top-level Sidebar entry field the app knows (the 2026-10-25 and
-/// 2026-11-27 censuses, the latter on Claude 6.28899.6, plus names read in
-/// the desktop app's code). Sidebar sync copies whole
-/// entries, a field outside this list included (ADR 0004): a desktop update
-/// can add one, and Diagnostics names it as a note so the app learns it in a
-/// release.
+/// Every top-level Sidebar entry field the app knows (the 2026-10-25,
+/// 2026-11-27 and 2026-12-09 censuses, the last two on Claude 6.28899.6 and
+/// 18.35363.2, plus names read in the desktop app's code). Sidebar sync
+/// copies whole entries, a field outside this list included (ADR 0004): a
+/// desktop update can add one, and Diagnostics names it as a note so the
+/// app learns it in a release.
 pub(crate) const SIDEBAR_ENTRY_FIELDS: &[&str] = &[
     "adoptedFromOtherSurface",
     "agent",
     "alwaysAllowedReasons",
     "answerBox",
+    "appSpokeLast",
     "archivedInTerminalAtMs",
     "archiveSetAtMs",
     "armedWorkAtQuit",
@@ -218,6 +221,7 @@ pub(crate) const SIDEBAR_ENTRY_FIELDS: &[&str] = &[
     "emailAddress",
     "enabledMcpTools",
     "endedIdleAsOf",
+    "enteredWorktree",
     "envScopeId",
     "error",
     "errorAt",
@@ -304,6 +308,7 @@ pub(crate) const SIDEBAR_ENTRY_FIELDS: &[&str] = &[
     "queuedSideSessionNotes",
     "recap",
     "recapAt",
+    "recordKind",
     "remoteClientLimits",
     "remoteControlAutoEligible",
     "remoteControlDescendant",
@@ -320,6 +325,7 @@ pub(crate) const SIDEBAR_ENTRY_FIELDS: &[&str] = &[
     "restartErrorMark",
     "resumeConfirmed",
     "rewindEdges",
+    "saidFirstParty",
     "scheduledRunContinued",
     "scheduledTaskId",
     "scratchCarried",
@@ -356,6 +362,7 @@ pub(crate) const SIDEBAR_ENTRY_FIELDS: &[&str] = &[
     "sshRemoteProcessId",
     "sshRemoteTranscriptPath",
     "stagedTranscriptPath",
+    "standingAsk",
     "startAddedFolders",
     "startChain",
     "startedFromEnvironmentId",
@@ -370,6 +377,7 @@ pub(crate) const SIDEBAR_ENTRY_FIELDS: &[&str] = &[
     "terminalClaudeTabOrdinal",
     "title",
     "titleOffers",
+    "titleSetAtMs",
     "titleSource",
     "titleTurn",
     "toolSurfaceSnapshot",
@@ -380,11 +388,13 @@ pub(crate) const SIDEBAR_ENTRY_FIELDS: &[&str] = &[
     "turnBoxMounted",
     "turnWrapUp",
     "unarchivedCliSessionId",
+    "usedBeforeMcpScan",
     "violinBow",
     "violinBowHomeSettings",
     "violinBowPromptKinds",
     "violinBowPrompts",
     "withheldConnectorHosts",
+    "workedBranches",
     "worktreeLazy",
     "worktreeName",
     "worktreePath",

@@ -491,8 +491,11 @@ impl ProfileRegistry {
     }
 
     /// Queues `claude auth status --json` in every signed-in Profile, to
-    /// compare with the account its folder's `oauthAccount` names. Returns
-    /// whether anything was queued; the answers come from
+    /// compare with the account its folder's `oauthAccount` names. An
+    /// expired Profile is left out: its folder holds no working login, so
+    /// whatever account Claude Code names there says nothing about whether
+    /// it honours the folder. Returns whether anything was queued (nothing
+    /// when every Profile is signed out or expired); the answers come from
     /// [`ProfileRegistry::take_cross_check`]. A cross-check already
     /// running is not started again.
     pub(crate) fn start_cross_check(&mut self, ctx: &Context) -> bool {
@@ -500,7 +503,7 @@ impl ProfileRegistry {
             return true;
         }
         let mut waiting = 0;
-        for profile in &self.profiles {
+        for profile in self.profiles.iter().filter(|profile| !profile.expired) {
             let Some(identity) = &profile.identity else {
                 continue;
             };
