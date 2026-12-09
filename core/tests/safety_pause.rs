@@ -408,6 +408,76 @@ fn a_version_change_is_also_noticed_on_a_tick() {
     );
 }
 
+/// A usage reply for a Login that expired.
+fn rate_limits_unavailable() -> Reply {
+    Reply::json(&json!({
+        "type": "control_response",
+        "response": { "subtype": "success", "request_id": "accroster-usage", "response": {
+            "subscription_type": null,
+            "rate_limits_available": false,
+            "rate_limits": null,
+            "behaviors": null,
+        }},
+    }))
+}
+
+#[test]
+fn an_expired_profile_is_left_out_of_the_cross_check_and_a_signed_in_one_still_counts() {
+    let mac = FakeMac::new();
+    mac.with_claude_home(&FixtureLogin::perso());
+    // Work's Login expires on its first usage read; perso's is fine.
+    mac.claude
+        .reply(StubCall::AuthLogin, sign_in_as(&work()))
+        .reply(StubCall::AuthStatus, auth_status(&work()))
+        .reply(StubCall::GetUsage, rate_limits_unavailable());
+    let mut core = mac.launch();
+    add_profile(&mut core);
+    mac.claude
+        .reply(StubCall::AuthLogin, sign_in_as(&FixtureLogin::perso()))
+        .reply(StubCall::AuthStatus, auth_status(&FixtureLogin::perso()))
+        .reply(StubCall::GetUsage, usage_reply(limits_body()));
+    add_profile(&mut core);
+    assert_eq!(rows(&core)[0].note.as_deref(), Some("Login expired"));
+
+    // The expired folder holds no login, so Claude Code would answer there
+    // with the default login (perso's), as it does in every other folder.
+    install_claude_code(&mac, "2.1.400");
+    mac.claude
+        .reply(StubCall::AuthStatus, auth_status(&FixtureLogin::perso()));
+    let before = auth_status_calls(&mac);
+    core.event(Event::MenuOpened);
+    settle(&mut core);
+
+    assert_eq!(auth_status_calls(&mac), before + 1, "perso's folder only");
+    assert_eq!(
+        diagnostics_check(&core, "Claude Code honours Profile folders").status,
+        CheckStatus::Pass
+    );
+    assert!(!is_paused(&core, SafetyFeature::CliSwitching));
+
+    // The signed-in Profile's folder answering as another account still
+    // pauses CLI switching.
+    let stranger = FixtureLogin::new(
+        "55555555-5555-4555-8555-555555555555",
+        "66666666-6666-4666-8666-666666666666",
+        "someone@else.example",
+        "Else Ltd",
+    );
+    install_claude_code(&mac, "2.1.401");
+    mac.claude
+        .reply(StubCall::AuthStatus, auth_status(&stranger));
+    core.event(Event::MenuOpened);
+    settle(&mut core);
+
+    assert_eq!(
+        diagnostics_check(&core, "Claude Code honours Profile folders")
+            .detail
+            .as_deref(),
+        Some("auth status names another account in 1 Profile")
+    );
+    assert!(is_paused(&core, SafetyFeature::CliSwitching));
+}
+
 #[test]
 fn an_auth_status_that_never_ends_doesnt_hold_up_the_menu_and_is_reported() {
     let (mac, core) = cli_on_with_two_profiles();
@@ -934,6 +1004,40 @@ fn the_files_claude_keeps_beside_sidebar_entries_dont_pause_sidebar_sync() {
     assert_eq!(
         diagnostics_check(&core, "Sidebar entries").status,
         CheckStatus::Pass
+    );
+    assert!(!is_paused(&core, SafetyFeature::SidebarSync));
+}
+
+#[test]
+fn what_claude_desktop_18_35363_adds_to_sidebar_folders_passes_the_check() {
+    let mac = FakeMac::new();
+    let account = FixtureLogin::perso();
+    mac.write_sidebar_entry(
+        &account.account_uuid,
+        &account.organization_uuid,
+        "0f1e",
+        &json!({ "sessionId": "local_0f1e", "title": "t",
+                 "appSpokeLast": true, "enteredWorktree": false, "recordKind": "local",
+                 "saidFirstParty": true, "standingAsk": null, "titleSetAtMs": 1,
+                 "usedBeforeMcpScan": false, "workedBranches": [] }),
+    );
+    mac.write_file(
+        format!(
+            "Library/Application Support/Claude/claude-code-sessions/{}/{}/local-mcp-last-starts.enc",
+            account.account_uuid, account.organization_uuid
+        ),
+        "encrypted",
+    );
+    let mut core = mac.launch();
+
+    core.command(Command::SetSidebarSync(SidebarSyncMode::Manual));
+
+    let check = diagnostics_check(&core, "Sidebar entries");
+    assert_eq!(check.status, CheckStatus::Pass);
+    assert_eq!(
+        check.detail.as_deref(),
+        Some("1 entries read"),
+        "no new fields"
     );
     assert!(!is_paused(&core, SafetyFeature::SidebarSync));
 }
