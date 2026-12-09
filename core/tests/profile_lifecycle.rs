@@ -245,19 +245,6 @@ fn a_sign_out_that_never_ends_doesnt_hold_up_the_menu_and_keeps_the_profile() {
     );
 }
 
-/// A `get_usage` answer for a Login whose token Claude Code blanked.
-fn rate_limits_unavailable() -> Reply {
-    Reply::json(&json!({
-        "type": "control_response",
-        "response": { "subtype": "success", "request_id": "accroster-usage", "response": {
-            "subscription_type": null,
-            "rate_limits_available": false,
-            "rate_limits": null,
-            "behaviors": null,
-        }},
-    }))
-}
-
 /// `claude auth status --json` for a blanked login: identical to signed out.
 fn logged_out_status() -> Reply {
     Reply::json(&json!({ "loggedIn": false, "authMethod": "none", "apiProvider": "firstParty" }))

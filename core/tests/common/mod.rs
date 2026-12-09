@@ -252,6 +252,20 @@ pub fn usage_reply(rate_limits: Value) -> Reply {
     }))
 }
 
+/// A `get_usage` answer for a Login whose token Claude Code blanked: limits
+/// aren't available to it any more, so the Login expired.
+pub fn rate_limits_unavailable() -> Reply {
+    Reply::json(&json!({
+        "type": "control_response",
+        "response": { "subtype": "success", "request_id": "accroster-usage", "response": {
+            "subscription_type": null,
+            "rate_limits_available": false,
+            "rate_limits": null,
+            "behaviors": null,
+        }},
+    }))
+}
+
 /// A usage body with `limits[]` (62 / 41 / Fable 92) that disagrees with its
 /// legacy `five_hour` / `seven_day` fields, so tests see which one is used.
 pub fn limits_body() -> Value {

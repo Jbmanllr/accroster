@@ -717,20 +717,6 @@ fn the_desktop_apps_active_profile_is_read_every_3_minutes_too() {
     assert_eq!(usage_reads(&mac), 2);
 }
 
-/// Claude Code saying limits aren't available to this Login any more: the
-/// Login expired.
-fn rate_limits_unavailable() -> Reply {
-    Reply::json(&serde_json::json!({
-        "type": "control_response",
-        "response": { "subtype": "success", "request_id": "accroster-usage", "response": {
-            "subscription_type": null,
-            "rate_limits_available": false,
-            "rate_limits": null,
-            "behaviors": null,
-        }},
-    }))
-}
-
 #[test]
 fn an_expired_profile_is_no_longer_read_and_keeps_its_last_reading_dimmed() {
     let mac = mac_signing_in_as(&work(), body(62, 41));

@@ -491,7 +491,7 @@ impl Core {
             }
             Command::CopyShellOverride(id) => self
                 .profiles
-                .config_dir(&id)
+                .working_config_dir(&id)
                 .map(|config_dir| {
                     vec![Effect::CopyToClipboard(cli_switcher::shell_override(
                         config_dir,

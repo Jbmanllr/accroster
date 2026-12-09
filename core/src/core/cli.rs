@@ -65,7 +65,7 @@ impl Core {
     /// Returns whether that worked; the removal waits for it.
     pub(super) fn point_cli_elsewhere(&mut self, next: Option<&str>) -> bool {
         let result = match next {
-            Some(next) => match self.profiles.config_dir(next) {
+            Some(next) => match self.profiles.working_config_dir(next) {
                 Some(config_dir) => cli_switcher::set_pointer(&self.paths, config_dir),
                 None => return false,
             },
@@ -149,7 +149,8 @@ impl Core {
     }
 
     /// Makes Profile `id` the CLI's Active Profile by rewriting only the
-    /// pointer. Ignored while CLI switching is off.
+    /// pointer. Ignored while CLI switching is off, and for a Profile whose
+    /// Login doesn't work (signed out or expired).
     pub(super) fn use_for_new_cli_runs(&mut self, id: &str) {
         if !cli_switcher::is_on(&self.paths) {
             return;
@@ -169,7 +170,12 @@ impl Core {
                 return;
             }
         }
-        let Some(config_dir) = self.profiles.config_dir(id).map(Path::to_path_buf) else {
+        let Some(config_dir) = self.profiles.working_config_dir(id).map(Path::to_path_buf) else {
+            self.log(
+                Level::Info,
+                "cli profile not chosen: no working login",
+                &[("profile", Field::Profile(id))],
+            );
             return;
         };
         match cli_switcher::set_pointer(&self.paths, &config_dir) {

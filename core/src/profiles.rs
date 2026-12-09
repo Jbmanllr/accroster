@@ -89,6 +89,8 @@ pub(crate) struct Listed<'a> {
     pub config_dir: &'a Path,
     /// Whether its folder holds a Login (signed in or expired).
     pub signed_in: bool,
+    /// Whether that Login still works (see [`Profile::login_works`]).
+    pub login_works: bool,
     /// Its Profile name (see [`names::profile_names`]).
     pub name: String,
     /// A nickname titles its row.
@@ -205,6 +207,12 @@ struct Profile {
 }
 
 impl Profile {
+    /// Whether its folder holds a Login that still works: signed in and not
+    /// expired. Only then can `claude` run in it.
+    fn login_works(&self) -> bool {
+        self.identity.is_some() && !self.expired
+    }
+
     /// The menu row: `title` is the nickname, else the Profile name;
     /// `muted` says whether its limit notifications are muted.
     fn row(&self, title: String, limits: LimitsView, muted: bool) -> ProfileRow {
@@ -676,6 +684,15 @@ impl ProfileRegistry {
             .map(|profile| profile.config_dir.as_path())
     }
 
+    /// The folder of Profile `id`, verbatim, when its Login works (signed
+    /// in, not expired): the only folders new CLI runs may use.
+    pub(crate) fn working_config_dir(&self, id: &str) -> Option<&Path> {
+        self.profiles
+            .iter()
+            .find(|profile| profile.id == id && profile.login_works())
+            .map(|profile| profile.config_dir.as_path())
+    }
+
     /// Every Profile (signed in, expired or signed out), in the user's
     /// order, with its row titled by nickname when there is one; `limits`
     /// says what each row shows about its limits.
@@ -712,6 +729,7 @@ impl ProfileRegistry {
                     id: &profile.id,
                     config_dir: &profile.config_dir,
                     signed_in: profile.identity.is_some(),
+                    login_works: profile.login_works(),
                     name,
                     nicknamed: nickname.is_some(),
                     short_label,
