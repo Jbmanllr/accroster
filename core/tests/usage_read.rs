@@ -190,3 +190,49 @@ fn when_neither_read_answers_the_row_says_couldnt_read_limits() {
     assert!(bars.is_empty());
     assert_eq!(note.as_deref(), Some("Couldn't read limits"));
 }
+
+#[test]
+fn a_claude_that_leaves_a_child_holding_its_output_still_gives_its_reading() {
+    let mac = accroster_fake_mac::FakeMac::new();
+    mac.claude
+        .reply(StubCall::AuthLogin, sign_in_as(&work()))
+        .reply(StubCall::AuthStatus, auth_status(&work()))
+        .reply(
+            StubCall::GetUsage,
+            usage_reply(limits_body()).leaving_a_child(),
+        );
+    let mut core = mac.launch();
+
+    click(&mut core, "Add Profile…");
+    let core = settle_promptly(core);
+
+    let row = rows(&core)
+        .into_iter()
+        .next()
+        .expect("the Profile was added");
+    assert_eq!(
+        ignoring_reset_times(&row.limits),
+        [bar("Session", 62), bar("Weekly", 41), bar("Fable", 92)]
+    );
+    assert_eq!(row.note, None);
+}
+
+#[test]
+fn a_read_killed_at_its_timeout_takes_the_processes_it_started_with_it() {
+    let mac = mac_signing_in_as(&work(), limits_body());
+    let mut core = mac.launch();
+    add_profile(&mut core);
+    mac.claude
+        .reply(StubCall::GetUsage, Reply::hanging().leaving_a_child());
+
+    mac.clock.advance(jiff::SignedDuration::from_mins(15));
+    core.event(accroster_core::Event::Tick);
+    let read = wait_for_calls(&mac, StubCall::GetUsage, 2).pop().unwrap();
+    mac.clock.advance(jiff::SignedDuration::from_mins(2));
+    let core = settle_promptly(core);
+
+    assert!(read.exited(), "the read was killed");
+    assert!(read.child_exited(), "the read's child was killed with it");
+    let row = rows(&core).into_iter().next().unwrap();
+    assert_eq!(row.note.as_deref(), Some("Couldn't read limits"));
+}

@@ -11,7 +11,8 @@
 #    prints stdout and stderr, exits with exit_code. Replies are consumed in
 #    order; the last one repeats until another is queued after it. With no
 #    reply, exits 97. A reply marked
-#    hang never answers: it waits until killed.
+#    hang never answers: it waits until killed. A reply marked leave-child
+#    also starts a 30-second child holding the stub's stdout and stderr.
 set -u
 state="$(cd "$(dirname "$0")/.." && pwd)"
 
@@ -86,6 +87,12 @@ printf '%s\0' "$@" > "$call/args"
 /usr/bin/env -0 > "$call/env"
 printf '%s' "$stdin_line" > "$call/stdin"
 printf %s "$key" > "$call/key"
+# A reply marked leave-child first starts a child that outlives the stub and
+# holds its stdout and stderr open, like a helper Claude Code leaves behind.
+if [ -n "$reply" ] && [ -f "$reply/leave-child" ]; then
+  /bin/sleep 30 &
+  printf %s "$!" > "$call/child_pid"
+fi
 # Written then renamed: a reader never sees an empty pid file.
 printf %s "$$" > "$call/pid.tmp"
 mv "$call/pid.tmp" "$call/pid"

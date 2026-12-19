@@ -31,9 +31,13 @@
 
 use std::ffi::OsString;
 use std::io::{self, Read, Write};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
-use std::thread::{self, JoinHandle};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
 
@@ -102,10 +106,11 @@ impl SpawnOutput {
 
 /// Runs external programs.
 pub trait ProcessSpawner: Send {
-    /// Starts the program and returns at once. Nothing on the core thread
-    /// waits for a program: the core polls it on later ticks and kills it
-    /// at its deadline. The child's stdin receives `request.stdin`, if any,
-    /// and then stays open until it is closed, the child exits or is killed.
+    /// Starts the program, in a process group of its own, and returns at
+    /// once. Nothing on the core thread waits for a program: the core polls
+    /// it on later ticks and kills it at its deadline. The child's stdin
+    /// receives `request.stdin`, if any, and then stays open until it is
+    /// closed, the child exits or is killed.
     /// `Err` means it could not be started (for example, not found on
     /// `PATH`).
     fn start(&self, request: &SpawnRequest) -> io::Result<Box<dyn RunningProcess>>;
@@ -113,10 +118,18 @@ pub trait ProcessSpawner: Send {
 
 /// A program started by [`ProcessSpawner::start`]. Dropping it kills the
 /// program if it is still running.
+///
+/// A process the program left behind can hold its output open for as long
+/// as it lives. Output is read until it closes, or for [`OUTPUT_GRACE`]
+/// after the program has gone, whichever comes first, so no such process
+/// can make the core wait on it.
 pub trait RunningProcess: Send {
-    /// `Some` once the program has exited, with everything it printed.
+    /// `Some` once the program has exited and its output has closed (or
+    /// [`OUTPUT_GRACE`] has passed), with everything it printed. What a
+    /// program that exited left behind is left running.
     fn try_wait(&mut self) -> io::Result<Option<SpawnOutput>>;
-    /// Kills the program (if still running) and waits for it to go.
+    /// Kills the program (if still running) with every process in its
+    /// process group, and waits for it to go.
     fn kill(&mut self) -> io::Result<SpawnOutput>;
     /// Closes the program's stdin (EOF), for a program that should finish
     /// once it has read its input.
@@ -174,6 +187,9 @@ pub trait OsFacts: Send {
     }
 }
 
+/// How long a program's output is still read after the program has gone.
+pub const OUTPUT_GRACE: Duration = Duration::from_secs(2);
+
 /// Starts real processes with [`std::process::Command`].
 pub struct SystemSpawner;
 
@@ -191,19 +207,24 @@ impl ProcessSpawner for SystemSpawner {
         }
         // Drain stdout and stderr on their own threads, so a chatty child
         // never blocks on a full pipe while nobody is waiting on it.
-        let stdout = drain(child.stdout.take());
-        let stderr = drain(child.stderr.take());
+        let (closed, output_closed) = mpsc::channel();
+        let stdout = drain(child.stdout.take(), closed.clone());
+        let stderr = drain(child.stderr.take(), closed);
         Ok(Box::new(SystemProcess {
             child,
             stdin: Some(stdin),
-            stdout: Some(stdout),
-            stderr: Some(stderr),
+            stdout,
+            stderr,
+            output_closed,
+            exited: None,
+            finished: false,
         }))
     }
 }
 
 /// What every spawn shares: the program, its args, exactly the request's
-/// environment, its cwd, and piped stdout and stderr.
+/// environment, its cwd, piped stdout and stderr, and a process group of its
+/// own, so a kill reaches whatever the program started.
 fn command_for(request: &SpawnRequest) -> io::Result<Command> {
     let program = resolve_program(&request.program, &request.env)?;
     let mut command = Command::new(program);
@@ -212,21 +233,38 @@ fn command_for(request: &SpawnRequest) -> io::Result<Command> {
         .env_clear()
         .envs(request.env.iter().map(|(name, value)| (name, value)))
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .stderr(Stdio::piped())
+        .process_group(0);
     if let Some(cwd) = &request.cwd {
         command.current_dir(cwd);
     }
     Ok(command)
 }
 
-fn drain(pipe: Option<impl Read + Send + 'static>) -> JoinHandle<Vec<u8>> {
+/// Reads `pipe` to its end on its own thread, into the returned buffer.
+/// `closed` is dropped once the pipe has closed.
+fn drain(pipe: Option<impl Read + Send + 'static>, closed: Sender<()>) -> Arc<Mutex<Vec<u8>>> {
+    let bytes = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&bytes);
     thread::spawn(move || {
-        let mut bytes = Vec::new();
-        if let Some(mut pipe) = pipe {
-            let _ = pipe.read_to_end(&mut bytes);
+        let _closed = closed;
+        let Some(mut pipe) = pipe else {
+            return;
+        };
+        let mut buffer = [0; 8192];
+        loop {
+            match pipe.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(read) => sink
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .extend_from_slice(&buffer[..read]),
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                Err(_) => break,
+            }
         }
-        bytes
-    })
+    });
+    bytes
 }
 
 /// A child started by [`SystemSpawner::start`].
@@ -234,36 +272,93 @@ struct SystemProcess {
     child: Child,
     /// Held open until the child exits.
     stdin: Option<ChildStdin>,
-    /// `None` once the child has been reaped.
-    stdout: Option<JoinHandle<Vec<u8>>>,
-    stderr: Option<JoinHandle<Vec<u8>>>,
+    stdout: Arc<Mutex<Vec<u8>>>,
+    stderr: Arc<Mutex<Vec<u8>>>,
+    /// Disconnects once stdout and stderr have both closed.
+    output_closed: Receiver<()>,
+    /// How and when the child exited, once it has been reaped. From then on
+    /// its pid, and the process group id it led, may belong to another
+    /// process, so nothing is signalled any more.
+    exited: Option<(ExitStatus, Instant)>,
+    /// Its output was handed over.
+    finished: bool,
 }
 
 impl SystemProcess {
-    fn finish(&mut self, status: ExitStatus) -> SpawnOutput {
+    /// Whether stdout and stderr have both closed, waiting until `deadline`
+    /// at the latest.
+    fn output_closed_by(&self, deadline: Instant) -> bool {
+        let wait = deadline.saturating_duration_since(Instant::now());
+        matches!(
+            self.output_closed.recv_timeout(wait),
+            Err(RecvTimeoutError::Disconnected)
+        )
+    }
+
+    fn reaped(&mut self, status: ExitStatus) -> (ExitStatus, Instant) {
         self.stdin = None;
-        let collect = |handle: Option<JoinHandle<Vec<u8>>>| {
-            handle
-                .map(|handle| handle.join().unwrap_or_default())
-                .unwrap_or_default()
+        *self.exited.insert((status, Instant::now()))
+    }
+
+    /// Everything read so far; a process left holding the pipes may still
+    /// write more, which nobody reads.
+    fn finish(&mut self, status: ExitStatus) -> SpawnOutput {
+        self.finished = true;
+        let take = |bytes: &Mutex<Vec<u8>>| {
+            std::mem::take(&mut *bytes.lock().unwrap_or_else(PoisonError::into_inner))
         };
         SpawnOutput {
             exit_code: status.code(),
-            stdout: collect(self.stdout.take()),
-            stderr: collect(self.stderr.take()),
+            stdout: take(&self.stdout),
+            stderr: take(&self.stderr),
         }
+    }
+
+    /// SIGKILLs the child's process group: the child and everything it
+    /// started that stayed in it. Only called before the child is reaped,
+    /// while its pid still names its group.
+    fn kill_group(&mut self) -> io::Result<()> {
+        if let Ok(pid) = libc::pid_t::try_from(self.child.id()) {
+            // SAFETY: `killpg` only sends a signal. The child leads its own
+            // group (`process_group(0)`) and isn't reaped yet, so the group
+            // id can't name anyone else's processes.
+            if unsafe { libc::killpg(pid, libc::SIGKILL) } == 0 {
+                return Ok(());
+            }
+        }
+        // No group to signal (for example only the exited child is left):
+        // kill the child itself.
+        self.child.kill()
     }
 }
 
 impl RunningProcess for SystemProcess {
     fn try_wait(&mut self) -> io::Result<Option<SpawnOutput>> {
-        Ok(self.child.try_wait()?.map(|status| self.finish(status)))
+        let (status, exited_at) = match self.exited {
+            Some(exited) => exited,
+            None => match self.child.try_wait()? {
+                Some(status) => self.reaped(status),
+                None => return Ok(None),
+            },
+        };
+        let grace_over = exited_at.elapsed() >= OUTPUT_GRACE;
+        if grace_over || self.output_closed_by(Instant::now()) {
+            Ok(Some(self.finish(status)))
+        } else {
+            Ok(None)
+        }
     }
 
     fn kill(&mut self) -> io::Result<SpawnOutput> {
-        // `Child::kill` on an already-reaped child is a no-op `Ok`.
-        self.child.kill()?;
-        let status = self.child.wait()?;
+        let (status, exited_at) = match self.exited {
+            Some(exited) => exited,
+            None => {
+                self.kill_group()?;
+                let status = self.child.wait()?;
+                self.reaped(status)
+            }
+        };
+        self.output_closed_by(exited_at + OUTPUT_GRACE);
         Ok(self.finish(status))
     }
 
@@ -274,7 +369,7 @@ impl RunningProcess for SystemProcess {
 
 impl Drop for SystemProcess {
     fn drop(&mut self) {
-        if self.stdout.is_some() {
+        if !self.finished {
             let _ = self.kill();
         }
     }
