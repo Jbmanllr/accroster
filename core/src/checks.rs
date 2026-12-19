@@ -135,28 +135,33 @@ fn profiles(count: usize) -> String {
 }
 
 /// Files and folders a Sidebar folder holds besides `local_*.json` and
-/// `deleted_*` (`local-mcp-last-starts.enc` since Claude 18.35363.2). Sidebar
-/// sync reads and writes only `local_*.json`.
-const SIDEBAR_FOLDER_FILES: [&str; 6] = [
+/// `deleted_*` (`local-mcp-last-starts.enc` since Claude 18.35363.2,
+/// `account-plugins-sent-ssh.json` since 19.39161.4). Sidebar sync reads and
+/// writes only `local_*.json`; its backup before a write copies every file.
+const SIDEBAR_FOLDER_FILES: [&str; 7] = [
     "archived-sessions.idx",
     "scheduled-tasks.json",
     "account-plugins-sent.json",
+    "account-plugins-sent-ssh.json",
     "local-mcp-last-starts.enc",
     "waiting-input",
     "backlog",
 ];
 
 /// Every top-level Sidebar entry field the app knows (the 2026-10-25,
-/// 2026-11-27 and 2026-12-09 censuses, the last two on Claude 6.28899.6 and
-/// 18.35363.2, plus names read in the desktop app's code). Sidebar sync
-/// copies whole entries, a field outside this list included (ADR 0004): a
-/// desktop update can add one, and Diagnostics names it as a note so the
-/// app learns it in a release.
+/// 2026-11-27, 2026-12-09 and 2026-12-19 censuses, the last three on Claude
+/// 6.28899.6, 18.35363.2 and 19.39161.4, plus names read in the desktop
+/// app's code). Sidebar sync copies whole entries, a field outside this list
+/// included (ADR 0004): a desktop update can add one, and Diagnostics names
+/// it as a note so the app learns it in a release.
 pub(crate) const SIDEBAR_ENTRY_FIELDS: &[&str] = &[
     "adoptedFromOtherSurface",
     "agent",
+    "agentsAtRestart",
     "alwaysAllowedReasons",
     "answerBox",
+    "answeredOffAppSignIn",
+    "appCrashLook",
     "appSpokeLast",
     "archivedInTerminalAtMs",
     "archiveSetAtMs",
@@ -198,6 +203,8 @@ pub(crate) const SIDEBAR_ENTRY_FIELDS: &[&str] = &[
     "conversationPluginLoaded",
     "coveredError",
     "createdAt",
+    "cronConfirmedAt",
+    "cronJobsMade",
     "cronMade",
     "cuAllowedApps",
     "cuFlagsGrantedAt",
@@ -228,6 +235,7 @@ pub(crate) const SIDEBAR_ENTRY_FIELDS: &[&str] = &[
     "errorCategory",
     "errorCode",
     "errorRows",
+    "firstHostRepo",
     "firstMessageFromElsewhere",
     "folderPlace",
     "folderWorktrees",
@@ -291,6 +299,7 @@ pub(crate) const SIDEBAR_ENTRY_FIELDS: &[&str] = &[
     "pendingSystemReminder",
     "permissionMode",
     "permissionModePicked",
+    "pinCopyId",
     "planPath",
     "pluginDrewAt",
     "postTurnSummary",
@@ -311,6 +320,7 @@ pub(crate) const SIDEBAR_ENTRY_FIELDS: &[&str] = &[
     "recordKind",
     "remoteClientLimits",
     "remoteControlAutoEligible",
+    "remoteControlAwaitsSignIn",
     "remoteControlDescendant",
     "remoteControlFollowsStarter",
     "remoteControlKeptServerCopyId",
@@ -348,6 +358,7 @@ pub(crate) const SIDEBAR_ENTRY_FIELDS: &[&str] = &[
     "sideSessionWakesSinceUserMessage",
     "simulatorToolsUsed",
     "sourceBranch",
+    "sourceRepo",
     "spaceId",
     "spawnedFrom",
     "spawnedFromEndNotified",
@@ -386,6 +397,8 @@ pub(crate) const SIDEBAR_ENTRY_FIELDS: &[&str] = &[
     "transcriptUnavailable",
     "turnBoxDeclared",
     "turnBoxMounted",
+    "turnOpenAt",
+    "turnOpenFor",
     "turnWrapUp",
     "unarchivedCliSessionId",
     "usedBeforeMcpScan",
@@ -395,6 +408,7 @@ pub(crate) const SIDEBAR_ENTRY_FIELDS: &[&str] = &[
     "violinBowPrompts",
     "withheldConnectorHosts",
     "workedBranches",
+    "workedElsewhereAt",
     "worktreeLazy",
     "worktreeName",
     "worktreePath",

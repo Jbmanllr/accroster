@@ -995,8 +995,9 @@ fn the_files_claude_keeps_beside_sidebar_entries_dont_pause_sidebar_sync() {
     assert!(!is_paused(&core, SafetyFeature::SidebarSync));
 }
 
+/// What Claude desktop 18.35363.2 and 19.39161.4 added to Sidebar folders.
 #[test]
-fn what_claude_desktop_18_35363_adds_to_sidebar_folders_passes_the_check() {
+fn what_recent_claude_desktops_add_to_sidebar_folders_passes_the_check() {
     let mac = FakeMac::new();
     let account = FixtureLogin::perso();
     mac.write_sidebar_entry(
@@ -1004,17 +1005,25 @@ fn what_claude_desktop_18_35363_adds_to_sidebar_folders_passes_the_check() {
         &account.organization_uuid,
         "0f1e",
         &json!({ "sessionId": "local_0f1e", "title": "t",
+                 // 18.35363.2
                  "appSpokeLast": true, "enteredWorktree": false, "recordKind": "local",
                  "saidFirstParty": true, "standingAsk": null, "titleSetAtMs": 1,
-                 "usedBeforeMcpScan": false, "workedBranches": [] }),
+                 "usedBeforeMcpScan": false, "workedBranches": [],
+                 // 19.39161.4
+                 "agentsAtRestart": [], "answeredOffAppSignIn": true, "appCrashLook": null,
+                 "cronConfirmedAt": 1, "cronJobsMade": [], "firstHostRepo": null,
+                 "pinCopyId": "p", "remoteControlAwaitsSignIn": 1, "sourceRepo": null,
+                 "turnOpenAt": 1, "turnOpenFor": "person", "workedElsewhereAt": 1 }),
     );
-    mac.write_file(
-        format!(
-            "Library/Application Support/Claude/claude-code-sessions/{}/{}/local-mcp-last-starts.enc",
-            account.account_uuid, account.organization_uuid
-        ),
-        "encrypted",
-    );
+    for file in ["local-mcp-last-starts.enc", "account-plugins-sent-ssh.json"] {
+        mac.write_file(
+            format!(
+                "Library/Application Support/Claude/claude-code-sessions/{}/{}/{file}",
+                account.account_uuid, account.organization_uuid
+            ),
+            "{}",
+        );
+    }
     let mut core = mac.launch();
 
     core.command(Command::SetSidebarSync(SidebarSyncMode::Manual));
