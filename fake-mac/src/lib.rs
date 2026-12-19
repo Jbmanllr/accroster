@@ -557,6 +557,9 @@ pub struct Reply {
     /// Answer `auth status --json` from the spawn folder's own
     /// `oauthAccount` (logged out when it has none), like Claude Code.
     pub from_folder: bool,
+    /// Also start a child that outlives the stub and holds its stdout and
+    /// stderr open for 30 seconds, like a helper Claude Code leaves behind.
+    pub leaves_child: bool,
 }
 
 impl Reply {
@@ -601,6 +604,13 @@ impl Reply {
         }
     }
 
+    /// Also leave a child holding the output pipes (see
+    /// [`Reply::leaves_child`]).
+    pub fn leaving_a_child(mut self) -> Reply {
+        self.leaves_child = true;
+        self
+    }
+
     /// Also write `contents` to `$CLAUDE_CONFIG_DIR/<relative>`.
     pub fn writing(mut self, relative: impl Into<PathBuf>, contents: impl Into<String>) -> Reply {
         self.config_dir_files
@@ -620,6 +630,8 @@ pub struct RecordedCall {
     pub stdin: String,
     /// The stub's process id.
     pub pid: u32,
+    /// The child a [`Reply::leaving_a_child`] started.
+    pub child_pid: Option<u32>,
 }
 
 impl RecordedCall {
@@ -640,15 +652,26 @@ impl RecordedCall {
     /// Whether the stub process for this call has exited, reaped or not (a
     /// zombie still answers [`RecordedCall::still_running`]).
     pub fn exited(&self) -> bool {
-        std::process::Command::new("/bin/ps")
-            .args(["-o", "stat=", "-p", &self.pid.to_string()])
-            .output()
-            .is_ok_and(|output| {
-                let stat = String::from_utf8_lossy(&output.stdout);
-                let stat = stat.trim();
-                stat.is_empty() || stat.starts_with('Z')
-            })
+        exited(self.pid)
     }
+
+    /// Whether the child this call's [`Reply::leaving_a_child`] started has
+    /// exited, reaped or not.
+    pub fn child_exited(&self) -> bool {
+        exited(self.child_pid.expect("this call's reply left no child"))
+    }
+}
+
+/// Whether process `pid` has exited, reaped or not.
+fn exited(pid: u32) -> bool {
+    std::process::Command::new("/bin/ps")
+        .args(["-o", "stat=", "-p", &pid.to_string()])
+        .output()
+        .is_ok_and(|output| {
+            let stat = String::from_utf8_lossy(&output.stdout);
+            let stat = stat.trim();
+            stat.is_empty() || stat.starts_with('Z')
+        })
 }
 
 /// The stub `claude` executable and its state folder.
@@ -703,6 +726,9 @@ impl StubClaude {
         if reply.from_folder {
             fs::write(dir.join("from-folder"), "").expect("write from-folder marker");
         }
+        if reply.leaves_child {
+            fs::write(dir.join("leave-child"), "").expect("write leave-child marker");
+        }
         for (relative, contents) in &reply.config_dir_files {
             let path = dir.join("files").join(relative);
             fs::create_dir_all(path.parent().expect("has parent")).expect("create reply files");
@@ -749,6 +775,11 @@ impl StubClaude {
                     pid: String::from_utf8_lossy(&read("pid"))
                         .parse()
                         .expect("the stub records its pid"),
+                    child_pid: fs::read(dir.join("child_pid")).ok().map(|pid| {
+                        String::from_utf8_lossy(&pid)
+                            .parse()
+                            .expect("the stub records its child's pid")
+                    }),
                 }
             })
             .collect()

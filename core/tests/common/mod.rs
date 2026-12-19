@@ -134,6 +134,19 @@ pub fn event_promptly(core: Core, event: Event) -> (Core, Vec<Effect>) {
     })
 }
 
+/// Like [`settle`], but fails as soon as one tick takes more than a few
+/// seconds: for tests about runs that could block the core.
+pub fn settle_promptly(core: Core) -> Core {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let (mut core, _) = event_promptly(core, Event::Tick);
+    while busy(&core) {
+        assert!(Instant::now() < deadline, "the core never settled");
+        std::thread::sleep(Duration::from_millis(20));
+        (core, _) = event_promptly(core, Event::Tick);
+    }
+    core
+}
+
 /// Waits until the stub has received `count` calls of `kind` (the last of
 /// them may still be running), failing after a few seconds.
 pub fn wait_for_calls(mac: &FakeMac, kind: StubCall, count: usize) -> Vec<RecordedCall> {
